@@ -1,0 +1,206 @@
+%% Kinematic Model Class - GRAAL Lab
+classdef cartesianControl < handle
+    % KinematicModel contains an object of class GeometricModel
+    % gm is a geometric model (see class geometricModel.m)
+    properties
+        gm % An instance of GeometricModel
+        k_a
+        k_l
+    end
+
+    methods
+        % Constructor to initialize the geomModel property
+        function self = cartesianControl(gm,angular_gain,linear_gain)
+            if nargin > 2
+                self.gm = gm;
+                self.k_a = angular_gain;
+                self.k_l = linear_gain;
+            else
+                error('Not enough input arguments (cartesianControl)')
+            end
+        end
+        function [x_dot]=getCartesianReference(self,bTg)
+            %% getCartesianReference function
+            % Inputs :
+            % bTg : goal frame
+            % Outputs :
+            % x_dot : cartesian reference for inverse kinematic control
+
+            bTt = self.gm.getToolTransformWrtBase();
+            current_tool_position = bTt(1:3, 4); % current tool position 
+            current_tool_orientation = bTt(1:3, 1:3); % current tool orientation
+
+            bOg = bTg(1:3, 4); % goal position
+            bRg = bTg(1:3, 1:3); % goal orientation
+
+
+            b_ni_tb = [self.k_a * eye(3) zeros(3); zeros(3) self.k_l * eye(3)];
+            tTg = bTt\bTg;
+
+            R = tTg(1:3,1:3);
+
+            % linear goal error
+            lin_err = bOg - current_tool_position;
+            v_c = self.k_l * lin_err;
+
+            RotToAngleAxis(R);
+
+
+
+
+            
+
+            % angular goal error
+            c = bRg * current_tool_orientation';
+            skew_err = (c - c')/2;
+            ang_err = [ skew_err(3,2);
+                        skew_err(1,3);
+                        skew_err(2,1)];
+            omega_c = self.k_a*ang_err; % omega control 
+
+            x_dot = [omega_c; v_c];
+
+        end
+    end
+end
+
+
+
+function [h,theta] = RotToAngleAxis(R)
+% Given a rotation matrix this function
+% should output the equivalent angle-axis representation values,
+% respectively 'theta' (angle), 'h' (axis)
+% Check that R is a valid rotation matrix using IsRotationMatrix()
+
+% initializations
+    I = eye(3, 3);
+    h = [0 0 0];
+    theta = 0;
+    tolerance = 1e-3; 
+    
+    % Check if matrix R is a valid rotation matrix
+    if IsRotationMatrix(R) == true 
+        if isequal(R, I) % check if R is equal to the Identity matrix
+            theta = 0;
+            h = [1 0 0];
+            disp('Theta = 0, h can be arbitrary');
+            return;
+        end
+
+        theta = acos((trace(R) - 1) / 2);
+
+        % special case theta = pi
+        if (abs(theta - pi) < tolerance)
+
+            h_absolute = sqrt((diag(R) + 1) / 2); %calculates all the abs of diagonal elements with formula
+            i_select = find(h_absolute > 0, 1); %finds the correct i dagger, with positive value
+
+            h(i_select) = h_absolute(i_select); % h(i_dagger)
+
+            for j = setdiff (1:3, i_select) % selects the index of all the elements apart from i_select 
+                h(j) = sign_x(h(i_select))  * sign_x(R(i_select,j)) * sqrt((R(j,j) + 1)/2); %calculates the other two h elements
+            end
+            
+        else
+         % generic case: theta ∈ [0,pi]
+           a = vex((R - R')/2); % a = axial vector
+           h = a / sin(theta);
+        end
+        return;
+    else
+        error('Matrix inserted is not valid');
+    end
+end
+
+% if the input is 0 (no sign) the function returns 1 instead of 0
+function sgn = sign_x(x)
+    if x == 0
+        sgn = 1;
+    else
+        sgn = sign(x);
+    end
+end
+
+function a = vex(S_a)
+% input: skew matrix S_a (3x3)
+% output: the original a vector (3x1)
+    a = [S_a(3, 2); S_a(1, 3); S_a(2, 1)];
+end
+
+
+
+
+function [x_dot]=getCartesianReference(self,bTg)
+            %% getCartesianReference function
+            % Inputs :
+            % bTg : goal frame
+            % Outputs :
+            % x_dot : cartesian reference for inverse kinematic control
+            
+            b_ni_tb = [self.k_a * eye(3) zeros(3); zeros(3) self.k_l * eye(3)];
+            bTt = self.gm.getToolTransformWrtBase();
+            tTg = bTt\bTg;
+
+            R = tTg(1:3,1:3);
+
+            I = eye(3,3);
+            % Check matrix R to see if its size is 3x3
+            if any([3 3] ~= size(R))
+                error("R is not a 3x3 matrix.")
+            end
+            if ((det(R) - 1 > 1e-10) || any(abs(R * R' - I) > 1e-10,"all"))
+                error("R can't be a rotation matrix.")
+            end
+        
+            theta = acos((sum(R .* I, "all") - 1) / 2);
+        
+            if (theta == 0)
+                error("The angle of rotation is zero, h can be arbitrary.")
+            elseif abs(theta - pi) < 1e-10
+                h_pos = sqrt((diag(R) + 1) / 2);
+        
+                % max() make found the not null component
+                [~, idx] = max(abs(h_pos));
+                
+                % Set the sgn of ather components with repect R's compoents
+                if idx == 1
+                    if R(1, 2) < 0
+                        h_pos(2) = -abs(h_pos(2));
+                    end
+                    if R(1, 3) < 0
+                        h_pos(3) = -abs(h_pos(3));
+                    end
+                elseif idx == 2
+                    if R(1, 2) < 0
+                        h_pos(1) = -abs(h_pos(1));
+                    end
+                    if R(2, 3) < 0
+                        h_pos(3) = -abs(h_pos(3));
+                    end
+                else
+                    if R(1, 3) < 0
+                        h_pos(1) = -abs(h_pos(1));
+                    end
+                    if R(2, 3) < 0
+                        h_pos(2) = -abs(h_pos(2));
+                    end
+                end
+        
+                h_pos = h_pos / norm(h_pos);
+                h_neg = -h_pos; % make the second solution equal and opposite
+                disp(h_pos)
+                h = [h_pos, h_neg];
+            else
+                S_a = (R - R') / 2;
+                a = [S_a(3, 2); S_a(1, 3); S_a(2, 1)];
+                % Axial vector a, a = sin(theta) * h => h = a / sin(theta)
+                h = a / sin(theta);
+            end
+
+            b_rho_tg = bTt(1:3,1:3) * h * theta;
+
+            b_r_tg = bTg(1:3,4) - bTt(1:3,4);
+
+            x_dot = b_ni_tb * [b_rho_tg; b_r_tg];
+        end
+    end
